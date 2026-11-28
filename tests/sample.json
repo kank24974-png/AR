@@ -1,0 +1,67 @@
+[
+  {
+    "id": 1,
+    "question": "SuperNova 的核心思路（key insight）是什么？",
+    "answer": "包含专家标注 ground-truth 的指令微调数据集蕴含丰富的推理模式，可以被系统性地改造用于 RLVR。",
+    "sources": [
+      {
+        "page": 1,
+        "section": "Abstract",
+        "quote": "Our key insight is that instruction-tuning datasets containing expert-annotated ground-truth encode rich reasoning patterns that can be systematically adapted for RLVR."
+      }
+    ]
+  },
+  {
+    "id": 2,
+    "question": "论文重点研究了哪三个影响下游推理性能的数据设计因素？",
+    "answer": "(i) 源任务选择；(ii) 任务混合策略；(iii) 用于提升数据质量的合成干预。",
+    "sources": [
+      {
+        "page": 1,
+        "section": "Abstract",
+        "quote": "In particular, we investigate three key factors: (i) source task selection, (ii) task mixing strategies, and (iii) synthetic interventions for improving data quality."
+      }
+    ]
+  },
+  {
+    "id": 3,
+    "question": "在 BBEH 基准上，使用 SuperNova 训练能带来多大的相对提升？",
+    "answer": "在不同模型规模上，最高可达 52.8% 的相对提升。",
+    "sources": [
+      {
+        "page": 1,
+        "section": "Abstract",
+        "quote": "In particular, training on SUPERNOVA yields relative improvements of up to 52.8% on BBEH across model sizes, demonstrating the effectiveness of principled data curation for RLVR."
+      }
+    ]
+  },
+  {
+    "id": 4,
+    "question": "Macro mixing 和 Micro mixing 两种任务混合策略有什么区别？哪种效果更好？",
+    "answer": "Macro mixing 基于所有子任务的平均表现选出一组共享的顶尖任务；Micro mixing 则为每个子任务分别选取表现最好的任务。实验发现 Micro mixing 持续优于 Macro mixing。",
+    "sources": [
+      {
+        "page": 2,
+        "section": "1 Introduction",
+        "quote": "Macro mixing selects a shared set of top-performing tasks across all sub-tasks based on average performance, while micro mixing selects the top-performing tasks separately for each sub-task. Interestingly, we observe that micro mixing consistently outperforms macro mixing, suggesting that different reasoning skills benefit from different source tasks."
+      }
+    ]
+  },
+  {
+    "id": 5,
+    "question": "实验的训练数据来源是什么？最终构建的 SuperNova 数据集规模有多大？",
+    "answer": "数据来源是 SuperNI（包含 1600 个任务，实验从中选出 83 个候选任务）；最终的 SuperNova 数据集包含 25K 条 RLVR 样本。",
+    "sources": [
+      {
+        "page": 5,
+        "section": "4 Experimental Setup - Training Data",
+        "quote": "We use SuperNI (Wang et al., 2022) as our data source. SuperNI consists of 1600 tasks spanning various tasks types such as question answering, question generation and commonsense reasoning. For our experiments, we select a candidate pool of 83 tasks."
+      },
+      {
+        "page": 3,
+        "section": "1 Introduction",
+        "quote": "Finally, we combine these insights to construct the SUPERNOVA dataset, comprising 25K RLVR samples that achieve state-of-the-art performance on challenging general reasoning benchmarks."
+      }
+    ]
+  }
+]

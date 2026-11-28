@@ -1,0 +1,9 @@
+data
+data_csai_top10
+dataset
+logs
+test
+*.csv
+*.txt
+prompt.md
+*/__pycache__
