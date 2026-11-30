@@ -55,6 +55,25 @@ class SQLiteStore:
         cur = self._conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,))
         return cur.fetchone()
 
+    def find_documents_by_source(self, source: str) -> list[sqlite3.Row]:
+        cur = self._conn.execute("SELECT * FROM documents WHERE source = ? ORDER BY id", (source,))
+        return cur.fetchall()
+
+    def list_documents(self) -> list[sqlite3.Row]:
+        cur = self._conn.execute(
+            "SELECT d.id, d.source, d.title, d.file_type, d.created_at,"
+            " (SELECT COUNT(*) FROM chunks c WHERE c.doc_id = d.id) AS num_chunks,"
+            " (SELECT COUNT(*) FROM images i WHERE i.doc_id = d.id) AS num_images"
+            " FROM documents d ORDER BY d.id"
+        )
+        return cur.fetchall()
+
+    def delete_document(self, doc_id: int) -> None:
+        with self._conn:
+            self._conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
+            self._conn.execute("DELETE FROM images WHERE doc_id = ?", (doc_id,))
+            self._conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+
     def insert_document(
         self, source: str, title: str, file_type: str, content: str, content_hash: str
     ) -> int:
@@ -76,6 +95,12 @@ class SQLiteStore:
     def list_chunk_ids(self, doc_id: int) -> list[int]:
         cur = self._conn.execute("SELECT id FROM chunks WHERE doc_id = ?", (doc_id,))
         return [int(row["id"]) for row in cur.fetchall()]
+
+    def list_chunks(self, doc_id: int) -> list[sqlite3.Row]:
+        cur = self._conn.execute(
+            "SELECT id, chunk_index, text FROM chunks WHERE doc_id = ? ORDER BY chunk_index", (doc_id,)
+        )
+        return cur.fetchall()
 
     def chunk_models(self, doc_id: int) -> set[str]:
         cur = self._conn.execute("SELECT DISTINCT embedding_model FROM chunks WHERE doc_id = ?", (doc_id,))

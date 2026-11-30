@@ -9,15 +9,13 @@ import os
 
 import torch
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
-from utils import RERANKER_DATASET,download_model, RERANKER_QWEN, REPO_QWEN
+from utils import RERANKER_DATASET,download_model, RERANKER_QWEN, REPO_QWEN, BATCH_SIZE, MAX_LENGTH
 from sentence_transformers import CrossEncoder
 
 MODEL_NAME = "BAAI/bge-reranker-v2-m3"
 DATASET_NAME = "microsoft/ms_marco"
 DATASET_CONFIG = "v2.1"
 EVAL_SAMPLES = 1000
-BATCH_SIZE = 64
-MAX_LENGTH = 512
 
 is_eval=False
 

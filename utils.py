@@ -4,6 +4,8 @@ RERANKER_BGE="model/bge-reranker-v2-m3"
 REPO_QWEN="Qwen/Qwen3-Reranker-0.6B"
 REPO_BGE="BAAI/bge-reranker-v2-m3"
 RERANKER_QWEN="model/Qwen3-Reranker-0.6B"
+BATCH_SIZE = 64
+MAX_LENGTH = 512
 
 
 # load huggingface dataset for unvoiding repeat downloading 
