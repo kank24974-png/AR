@@ -2,6 +2,11 @@ torch>=2.15
 sentence-transformers>=6.0
 transformers>=4.51
 qdrant-client>=1.12
-pymupdf>=1.24,<2
+pymupdf>=1.24
 beautifulsoup4>=4.12
 numpy>=2.0
+pillow>=10.0
+nltk>=3.9
+datasets>=3.0
+huggingface_hub>=0.30
+certifi
