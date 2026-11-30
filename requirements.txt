@@ -10,3 +10,4 @@ nltk>=3.9
 datasets>=3.0
 huggingface_hub>=0.30
 certifi
+torchvision>=0.29.2  # Qwen3-VL image encoding (sentence-transformers[image])
