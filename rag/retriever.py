@@ -8,11 +8,13 @@ from rag.vector_store import VectorStore
 
 @dataclass(frozen=True)
 class RetrievalResult:
-    chunk_id: int
+    chunk_id: int | None
     doc_id: int
     score: float
     text: str
     source: str = ""
+    kind: str = "text"
+    image_id: int | None = None
 
 
 class Retriever:
@@ -24,16 +26,29 @@ class Retriever:
 
     def search(self, question: str) -> list[RetrievalResult]:
         vector = self.embedder.encode_query([question])[0]
-        hits = self.vector_store.search(vector, limit=self.top_k, score_threshold=self.threshold)
-        return [
-            RetrievalResult(
-                chunk_id=int(hit.id),
-                doc_id=int(hit.payload["doc_id"]),
-                score=float(hit.score),
-                text=str(hit.payload["text"]),
-            )
-            for hit in hits
-        ]
+        results = []
+        for kind, hit in self.vector_store.search(vector, limit=self.top_k, score_threshold=self.threshold):
+            if kind == "image":
+                results.append(
+                    RetrievalResult(
+                        chunk_id=None,
+                        doc_id=int(hit.payload["doc_id"]),
+                        score=float(hit.score),
+                        text=str(hit.payload["text"]),
+                        kind="image",
+                        image_id=int(hit.id),
+                    )
+                )
+            else:
+                results.append(
+                    RetrievalResult(
+                        chunk_id=int(hit.id),
+                        doc_id=int(hit.payload["doc_id"]),
+                        score=float(hit.score),
+                        text=str(hit.payload["text"]),
+                    )
+                )
+        return results
 
 
 class Reranker:

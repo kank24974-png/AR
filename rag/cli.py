@@ -58,7 +58,7 @@ def _ingest(pipeline: RAGPipeline, args) -> None:
 
     for source, r in results:
         shown = source[:20] + "..." if len(source) > 20 else source
-        print(f"已入库 文档#{r.doc_id}  {r.num_chunks} 个分块  {shown}")
+        print(f"已入库 文档#{r.doc_id}  {r.num_chunks} 个分块  {r.num_images} 张图片  {shown}")
     print(f"设备: {pipeline.embedder.device}  模型: {pipeline.embedder.model_name}")
 
 
@@ -68,5 +68,6 @@ def _query(pipeline: RAGPipeline, settings: Settings, args) -> None:
     for i, r in enumerate(results, 1):
         preview = r.text.replace("\n", " ")
         preview = preview[:80] + "..." if len(preview) > 80 else preview
-        print(f"[{i}] 相似度 {r.score:.3f}  文档#{r.doc_id}  分块#{r.chunk_id}  来源 {r.source}")
+        kind = "图片" if r.kind == "image" else "分块"
+        print(f"[{i}] 相似度 {r.score:.3f}  文档#{r.doc_id}  {kind}#{r.image_id if r.kind == 'image' else r.chunk_id}  来源 {r.source}")
         print(f"    {preview}")

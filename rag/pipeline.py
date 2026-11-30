@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -8,7 +9,7 @@ from rag.chunker import SemanticChunker
 from rag.cleaning import clean_text
 from rag.config import Settings
 from rag.embedding import SentenceTransformerEmbedder
-from rag.loaders import load_file, load_text
+from rag.loaders import PdfImage, load_text, parse_file
 from rag.retriever import Reranker, RetrievalResult, Retriever
 from rag.storage import SQLiteStore
 from rag.vector_store import VectorStore
@@ -18,6 +19,7 @@ from rag.vector_store import VectorStore
 class IngestResult:
     doc_id: int
     num_chunks: int
+    num_images: int = 0
 
 
 class RAGPipeline:
@@ -54,38 +56,52 @@ class RAGPipeline:
         return self._chunker
 
     def ingest_file(self, path: str | Path) -> IngestResult:
-        raw, file_type = load_file(path)
-        return self._ingest(raw, file_type, source=str(path), title=Path(path).stem)
+        raw, file_type, images = parse_file(path)
+        return self._ingest(raw, file_type, source=str(path), title=Path(path).stem, images=images)
 
     def ingest_text(self, text: str, file_type: str = "txt", title: str = "用户输入") -> IngestResult:
         raw, file_type = load_text(text, file_type)
         return self._ingest(raw, file_type, source="<text>", title=title)
 
-    def _ingest(self, raw: str, file_type: str, source: str, title: str) -> IngestResult:
+    def _ingest(
+        self, raw: str, file_type: str, source: str, title: str, images: Sequence[PdfImage] = ()
+    ) -> IngestResult:
         content = clean_text(raw)
         content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        model = self.embedder.model_name
 
         existing = self.store.find_document_by_hash(content_hash)
         if existing is not None:
             doc_id = int(existing["id"])
-            if self.store.chunk_models(doc_id) == {self.embedder.model_name}:
-                return IngestResult(doc_id, len(self.store.list_chunk_ids(doc_id)))
+            # 旧版本库中没有图片时 image_models 为空集，同样视为已用当前模型处理过
+            if self.store.chunk_models(doc_id) == {model} and self.store.image_models(doc_id) <= {model}:
+                return IngestResult(doc_id, len(self.store.list_chunk_ids(doc_id)), len(self.store.list_image_ids(doc_id)))
 
         chunks = self.chunker.split(content)
         vectors = self.embedder.embed(chunks)
+        image_vectors = self.embedder.embed_images([(img.data, img.caption) for img in images]) if images else None
 
         if existing:
             self.vector_store.delete(self.store.list_chunk_ids(doc_id))
+            self.vector_store.delete_images(self.store.list_image_ids(doc_id))
             self.store.delete_chunks(doc_id)
+            self.store.delete_images(doc_id)
             self.store.update_document(doc_id, source, title, file_type, content)
         else:
             doc_id = self.store.insert_document(source, title, file_type, content, content_hash)
 
-        chunk_ids = self.store.insert_chunks(doc_id, chunks, self.embedder.model_name)
-        self.vector_store.upsert(
-            chunk_ids, vectors, [{"doc_id": doc_id, "text": text} for text in chunks]
+        chunk_ids = self.store.insert_chunks(doc_id, chunks, model)
+        self.vector_store.upsert(chunk_ids, vectors, [{"doc_id": doc_id, "text": text} for text in chunks])
+        image_ids = self.store.insert_images(doc_id, [(img.page, img.caption, img.data) for img in images], model)
+        self.vector_store.upsert_images(
+            image_ids,
+            image_vectors,
+            [{"doc_id": doc_id, "page": img.page, "text": img.caption or "[图片]"} for img in images],
         )
-        return IngestResult(doc_id, len(chunks))
+        return IngestResult(doc_id, len(chunks), len(images))
+
+    def get_image(self, image_id: int) -> bytes:
+        return bytes(self.store.get_image(image_id)["data"])
 
     def close(self) -> None:
         if self._vector_store is not None:

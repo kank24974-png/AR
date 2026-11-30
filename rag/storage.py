@@ -31,6 +31,15 @@ class SQLiteStore:
                 embedding_model TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_chunks_doc ON chunks(doc_id);
+            CREATE TABLE IF NOT EXISTS images (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                doc_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+                page INTEGER NOT NULL,
+                caption TEXT NOT NULL,
+                data BLOB NOT NULL,
+                embedding_model TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_images_doc ON images(doc_id);
             """
         )
         self._conn.commit()
@@ -90,9 +99,36 @@ class SQLiteStore:
         return [int(row["id"]) for row in cur.fetchall()]
 
     def count(self, table: str) -> int:
-        if table not in ("documents", "chunks"):
+        if table not in ("documents", "chunks", "images"):
             raise ValueError(table)
         return int(self._conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+
+    def list_image_ids(self, doc_id: int) -> list[int]:
+        cur = self._conn.execute("SELECT id FROM images WHERE doc_id = ?", (doc_id,))
+        return [int(row["id"]) for row in cur.fetchall()]
+
+    def image_models(self, doc_id: int) -> set[str]:
+        cur = self._conn.execute("SELECT DISTINCT embedding_model FROM images WHERE doc_id = ?", (doc_id,))
+        return {row["embedding_model"] for row in cur.fetchall()}
+
+    def delete_images(self, doc_id: int) -> None:
+        with self._conn:
+            self._conn.execute("DELETE FROM images WHERE doc_id = ?", (doc_id,))
+
+    def insert_images(self, doc_id: int, images: list[tuple[int, str, bytes]], embedding_model: str) -> list[int]:
+        if not images:
+            return []
+        with self._conn:
+            self._conn.executemany(
+                "INSERT INTO images (doc_id, page, caption, data, embedding_model) VALUES (?, ?, ?, ?, ?)",
+                [(doc_id, page, caption, data, embedding_model) for page, caption, data in images],
+            )
+        cur = self._conn.execute("SELECT id FROM images WHERE doc_id = ? ORDER BY id", (doc_id,))
+        return [int(row["id"]) for row in cur.fetchall()]
+
+    def get_image(self, image_id: int) -> sqlite3.Row | None:
+        cur = self._conn.execute("SELECT * FROM images WHERE id = ?", (image_id,))
+        return cur.fetchone()
 
 
 def _now() -> str:

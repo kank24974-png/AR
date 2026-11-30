@@ -6,6 +6,9 @@ from dataclasses import dataclass
 import numpy as np
 
 from rag.embedding import Embedder
+from nltk.tokenize import PunktSentenceTokenizer
+
+_tokenizer = PunktSentenceTokenizer()
 
 _SENTENCE = re.compile(
     r"[^。！？!?;；]+?(?:[。！？!?;；]+|\.+(?=\s|$)|$)", re.MULTILINE
@@ -21,22 +24,18 @@ class Sentence:
 
 
 def split_sentences(text: str) -> list[Sentence]:
-     with open("split_sentences_debug.txt", "w", encoding="utf-8") as debug_file:
-        print("Text for splitting:", repr(text), file=debug_file)
-        print("Connecting ...", file=debug_file)
-        text = _CONNECTOR.sub("", text)
-        print("Connected text:", repr(text), file=debug_file)
-        print("Spliting ...", file=debug_file)
-        text = re.sub(r"\n", " ", text)
-        sentences = []
-        for match in _SENTENCE.finditer(text):
-            raw = match.group()
-            start = match.start() + (len(raw) - len(raw.lstrip()))
-            end = match.end() - (len(raw) - len(raw.rstrip()))
-            if start < end:
-                sentences.append(Sentence(text[start:end], start, end))
-        print("Split sentences:",repr(sentences), file=debug_file)
-        return sentences
+    #  with open("split_sentences_debug.txt", "w", encoding="utf-8") as debug_file:
+    #     print("Text for splitting:", repr(text), file=debug_file)
+    #     print("Connecting ...", file=debug_file)
+    text = _CONNECTOR.sub("", text)
+    # print("Connected text:", repr(text), file=debug_file)
+    # print("Spliting ...", file=debug_file)
+    text = re.sub(r"\n", " ", text)
+    return [
+        Sentence(text[s:e].strip(), s, e)
+        for s, e in _tokenizer.span_tokenize(text)
+        if text[s:e].strip()
+    ]
 
 
 class SemanticChunker:
@@ -73,3 +72,7 @@ def _join(sentences) -> str:
 
 def cosine(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)))
+
+if __name__ == "__main__":
+    text = "xxxxx. faoijfoa. aaaae.g.bbbb."
+    print(split_sentences(text))

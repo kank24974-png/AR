@@ -10,7 +10,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 @dataclass(frozen=True)
 class Settings:
-    embedding_model: str = "Qwen/Qwen3-Embedding-0.6B"
+    embedding_model: str = "Qwen/Qwen3-VL-Embedding-2B"
     embedding_device: str = "auto"
     embedding_batch_size: int = 32
     hf_endpoint: str = field(

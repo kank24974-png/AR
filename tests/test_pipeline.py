@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -20,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import numpy as np
 import pymupdf
+from PIL import Image
 
 from rag import RAGPipeline, Settings
 from rag.chunker import SemanticChunker, split_sentences
@@ -103,11 +105,20 @@ class TopicEmbedder:
         return self.embed(texts)
 
 
-def make_pdf(path: Path, text: str) -> None:
+def make_pdf(path: Path, text: str, image_png: bytes | None = None) -> None:
     with pymupdf.open() as doc:
         page = doc.new_page()
         page.insert_textbox(pymupdf.Rect(50, 50, 550, 300), text, fontname="china-s", fontsize=12)
+        if image_png is not None:
+            page.insert_image(pymupdf.Rect(100, 350, 300, 500), stream=image_png)
+            page.insert_text((100, 520), "图 1 合同示意图", fontname="china-s", fontsize=12)
         doc.save(path)
+
+
+def make_png(size: int = 128) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (size, size), (30, 120, 220)).save(buf, "PNG")
+    return buf.getvalue()
 
 
 def write_corpus(tmp: Path) -> dict[str, Path]:
@@ -116,7 +127,7 @@ def write_corpus(tmp: Path) -> dict[str, Path]:
         path = tmp / "corpus" / name
         path.parent.mkdir(exist_ok=True)
         if name.endswith(".pdf"):
-            make_pdf(path, content)
+            make_pdf(path, content, make_png())
         elif name.endswith(".json"):
             path.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
         else:
@@ -192,7 +203,7 @@ def test_end_to_end(tmp_path):
     assert pipeline.store.count("documents") == len(TOPICS)
     assert len({r.doc_id for r in results.values()}) == len(TOPICS)
     doc = pipeline.store.get_document(results["law.pdf"].doc_id)
-    assert doc["file_type"] == "pdf" and doc["content"] == LAW
+    assert doc["file_type"] == "pdf" and doc["content"] == clean_text(load_file(paths["law.pdf"])[0])
 
     # 模块 2：分块写入 SQLite 与 Qdrant，数量一致
     total = sum(r.num_chunks for r in results.values())
@@ -200,6 +211,15 @@ def test_end_to_end(tmp_path):
     assert pipeline.store.count("chunks") == total == pipeline.vector_store.count()
     print("分块数:", {name: r.num_chunks for name, r in results.items()})
     assert results["astronomy.md"].num_chunks >= 2, "话题从黑洞切换到海洋，应至少切成两块"
+
+    # 图片：PDF 中的图片存入 SQLite（含 PNG 数据与图注），向量写入 Qdrant 的图片集合
+    assert results["law.pdf"].num_images == 1
+    assert pipeline.store.count("images") == 1 == pipeline.vector_store.count_images()
+    image = pipeline.store.get_image(pipeline.store.list_image_ids(results["law.pdf"].doc_id)[0])
+    assert image["page"] == 1 and image["caption"] == "图 1 合同示意图"
+    assert pipeline.get_image(image["id"])[:8] == b"\x89PNG\r\n\x1a\n"
+    found = Retriever(pipeline.vector_store, pipeline.embedder, 10, 0.0).search("合同示意图")
+    assert any(r.kind == "image" and r.image_id == image["id"] and r.doc_id == results["law.pdf"].doc_id for r in found)
 
     # 模块 3：每个问题都命中对应文档，且分数高于阈值、条数不超过 5
     for question, expected_file, keyword in QUESTIONS:
@@ -218,6 +238,7 @@ def test_end_to_end(tmp_path):
     again = pipeline.ingest_file(paths["astronomy.md"])
     assert again.doc_id == results["astronomy.md"].doc_id
     assert pipeline.store.count("chunks") == total == pipeline.vector_store.count()
+    assert pipeline.store.count("images") == 1 == pipeline.vector_store.count_images()
 
     # 模块 4：重排为占位实现，不改变结果
     hits = pipeline.query("黑洞")

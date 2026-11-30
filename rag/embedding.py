@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import io
 import os
 from typing import Protocol
 
 import numpy as np
+from PIL import Image
 from sentence_transformers import SentenceTransformer
 
 
@@ -15,6 +17,11 @@ class Embedder(Protocol):
 
     def encode_query(self, texts: list[str]) -> np.ndarray: ...
 
+    def embed_images(self, images: list[tuple[bytes, str | None]]) -> np.ndarray: ...
+
+
+IMAGE_BATCH_SIZE = 8
+
 
 class SentenceTransformerEmbedder:
     def __init__(self, model_name: str, device: str = "auto", batch_size: int = 32, hf_endpoint: str | None = None):
@@ -25,7 +32,10 @@ class SentenceTransformerEmbedder:
         self.device = _resolve_device(device)
         self.model = SentenceTransformer(model_name, device=self.device)
         self.dim = int(self.model.get_embedding_dimension())
-        self._query_prompt = "query" if "query" in getattr(self.model, "prompts", {}) else None
+        prompts = getattr(self.model, "prompts", {}) or {}
+        # 有的模型只为 query 注册了空提示词，此时沿用默认提示词，避免查询与文档的指令不一致
+        self._query_prompt = "query" if prompts.get("query") else None
+        self._multimodal = self.model.supports("image")
 
     def embed(self, texts: list[str]) -> np.ndarray:
         return self._encode(texts)
@@ -33,12 +43,23 @@ class SentenceTransformerEmbedder:
     def encode_query(self, texts: list[str]) -> np.ndarray:
         return self._encode(texts, prompt_name=self._query_prompt)
 
-    def _encode(self, texts: list[str], prompt_name: str | None = None) -> np.ndarray:
-        if not texts:
+    def embed_images(self, images: list[tuple[bytes, str | None]]) -> np.ndarray:
+        if not self._multimodal:
+            return self._encode([caption or "[图片]" for _, caption in images])
+        inputs = []
+        for data, caption in images:
+            image = Image.open(io.BytesIO(data))
+            inputs.append({"text": caption, "image": image} if caption else image)
+        return self._encode(inputs, batch_size=min(self.batch_size, IMAGE_BATCH_SIZE))
+
+    def _encode(
+        self, inputs, batch_size: int | None = None, prompt_name: str | None = None
+    ) -> np.ndarray:
+        if not inputs:
             return np.zeros((0, self.dim), dtype=np.float32)
         return self.model.encode(
-            texts,
-            batch_size=self.batch_size,
+            inputs,
+            batch_size=batch_size or self.batch_size,
             normalize_embeddings=True,
             show_progress_bar=False,
             prompt_name=prompt_name,
