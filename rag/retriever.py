@@ -22,9 +22,9 @@ class RetrievalResult:
     source: str = ""
     kind: str = "text"
     image_id: int | None = None
-    caption: str = ""  # 仅图片：图注（与 text 相同）
-    image: bytes | None = None  # 仅图片：PNG 数据
-    rerank_score: float | None = None  # 仅文本：重排模型的分数（排序依据）
+    caption: str = ""  # image only: caption (same as text)
+    image: bytes | None = None  # image only: PNG data
+    rerank_score: float | None = None  # text only: rerank model score (sort key)
 
 
 class Retriever:
@@ -35,7 +35,7 @@ class Retriever:
         self.threshold = threshold
 
     def search(self, question: str) -> list[RetrievalResult]:
-        """第一阶段：在文本与图片两个集合中检索，合并后按相似度保留前 top_k 条。"""
+        """Stage 1: search the text and image collections, merge, keep the top_k by similarity."""
         vector = self.embedder.encode_query([question])[0]
         results = []
         for kind, hit in self.vector_store.search(vector, limit=self.top_k, score_threshold=self.threshold):

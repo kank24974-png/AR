@@ -20,13 +20,14 @@ class Settings:
     data_dir: Path = BASE_DIR / "data"
     collection_prefix: str = "chunks"
 
-    # 两个阈值按 Qwen3-Embedding 的余弦相似度分布校准：同话题相邻句多在 0.40 以上，
-    # 相关问题命中约 0.5~0.8，无关问题低于 0.35。更换嵌入模型后需要重新校准。
+    # Both thresholds are calibrated on the cosine similarity distribution of Qwen3-Embedding:
+    # adjacent sentences on the same topic mostly score above 0.40, relevant hits about 0.5~0.8,
+    # irrelevant questions below 0.35. Recalibrate after switching the embedding model.
     chunk_threshold: float = 0.4
-    # 第一阶段检索保留条数（文本 + 图片）与重排后保留的文本条数
+    # Number of results kept by the first retrieval stage (text + images) and the number of text results kept after reranking
     top_k: int = 5
     top_n: int = 5
-    # 重排模型：路径供 RAGPipeline 加载，model_path 需能下载（不存在时自动下载）
+    # Rerank model: rerank_model_path is where RAGPipeline loads it from (downloaded automatically if missing)
     rerank_model: str = "BAAI/bge-reranker-v2-m3"
     rerank_model_path: str = "model/bge-reranker-v2-m3"
     retrieval_threshold: float = 0.4

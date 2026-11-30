@@ -26,5 +26,5 @@ def clean():
 
     temp_path = RERANKER_DATASET + "_temp"
     dataset.save_to_disk(temp_path)
-    shutil.rmtree(RERANKER_DATASET)   # 删除旧目录
-    os.rename(temp_path, RERANKER_DATASET)  # 重命名为正式目录
+    shutil.rmtree(RERANKER_DATASET)   # remove the old directory
+    os.rename(temp_path, RERANKER_DATASET)  # rename to the final directory

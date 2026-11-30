@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-r"""按 primary_category 分文件夹下载 arxiv_ai_ml_papers.csv 中的全部论文 PDF。
+r"""Download the PDF of every paper in arxiv_ai_ml_papers.csv, grouped into folders by primary_category.
 
-用法（在本机终端运行）：
+Usage (run in a local terminal):
     python -m pip install certifi
-    python E:\RAG\download_papers.py                # 默认 4 线程，官方源
-    python E:\RAG\download_papers.py --workers 8    # 网络好可加大并发
-    python E:\RAG\download_papers.py --mirror       # 走中科院镜像 xxx.itp.ac.cn（国内通常更快）
+    python E:\RAG\download_papers.py                # default 4 threads, official source
+    python E:\RAG\download_papers.py --workers 8    # increase concurrency on a good network
+    python E:\RAG\download_papers.py --mirror       # use the CAS mirror xxx.itp.ac.cn (usually faster in mainland China)
 
-支持断点续传：中断后重跑同一命令，自动跳过已下载成功的文件。
-运行时控制台每秒刷新一行实时进度条（百分比/速度/剩余时间/进行中任务数），
-也可随时打开 E:\RAG\download_progress.json 查看；日志看 E:\RAG\download_log.txt，
-失败清单 E:\RAG\download_failed.csv（重跑脚本即可只补失败的）。
+Resumable: after an interruption, rerun the same command and files already downloaded are skipped.
+While running, the console shows a live progress line refreshed every second (percentage / speed / time left / active tasks);
+progress is also written to E:\RAG\download_progress.json, the log goes to E:\RAG\download_log.txt,
+and failed papers to E:\RAG\download_failed.csv (rerun the script to retry only the failed ones).
 """
 import argparse
 import csv
@@ -49,7 +49,7 @@ def log(msg):
     global _line_len
     line = time.strftime("[%Y-%m-%d %H:%M:%S] ") + msg
     with _lock:
-        print("\r" + " " * _line_len + "\r", end="", flush=True)  # 先清掉进度行
+        print("\r" + " " * _line_len + "\r", end="", flush=True)  # clear the progress line first
         _line_len = 0
         print(line, flush=True)
         with open(LOG_PATH, "a", encoding="utf-8") as f:
@@ -57,7 +57,7 @@ def log(msg):
 
 
 def monitor():
-    """后台线程：每秒在控制台刷新一行实时进度条，并定期写 progress.json。"""
+    """Background thread: refresh a live progress line on the console every second and periodically write progress.json."""
     global _line_len
     last_json = 0.0
     while not _stop.is_set():
@@ -73,8 +73,8 @@ def monitor():
         filled = min(40, int(pct // 2.5))
         bar = "#" * filled + "-" * (40 - filled)
         line = (f"\r[{bar}] {pct:5.1f}% ({n}/{_total}) | "
-                f"下载{s['done']} 跳过{s['skipped']} 失败{s['failed']} 进行中{inflight} | "
-                f"{rate * 60:.1f}篇/分 | 剩余{eta_h:.1f}h")
+                f"downloaded {s['done']} skipped {s['skipped']} failed {s['failed']} active {inflight} | "
+                f"{rate * 60:.1f} papers/min | {eta_h:.1f}h left")
         with _lock:
             pad = max(0, _line_len - len(line))
             print(line + " " * pad, end="", flush=True)
@@ -92,7 +92,7 @@ def monitor():
 
 def is_valid_pdf(path):
     try:
-        if os.path.getsize(path) < 10240:  # 小于10KB视为无效
+        if os.path.getsize(path) < 10240:  # anything under 10KB is treated as invalid
             return False
         with open(path, "rb") as f:
             return f.read(5) == b"%PDF-"
@@ -105,7 +105,7 @@ def fetch(url):
     with urllib.request.urlopen(req, timeout=TIMEOUT, context=SSL_CTX) as resp:
         data = resp.read()
     if not data.startswith(b"%PDF-"):
-        raise ValueError("返回内容不是PDF（可能是错误页/限流页）")
+        raise ValueError("Response is not a PDF (probably an error or rate-limit page)")
     return data
 
 
@@ -140,7 +140,7 @@ def handle(row, use_mirror):
             break
         except Exception as e:
             wait = 15 * attempt
-            log(f"重试 {attempt}/{MAX_RETRY} {pid}: {repr(e)[:120]}（{wait}s后）")
+            log(f"Retry {attempt}/{MAX_RETRY} {pid}: {repr(e)[:120]} (in {wait}s)")
             time.sleep(wait)
     with _lock:
         _inflight -= 1
@@ -152,20 +152,20 @@ def handle(row, use_mirror):
         else:
             _stats["failed"] += 1
             _failed_rows.append(row)
-            log(f"失败 {pid} {url}")
+            log(f"Failed {pid} {url}")
 
 
 def main():
     global _total
     ap = argparse.ArgumentParser()
-    ap.add_argument("--workers", type=int, default=2, help="并发线程数，建议2~8")
-    ap.add_argument("--mirror", action="store_true", help="使用中科院镜像 xxx.itp.ac.cn")
+    ap.add_argument("--workers", type=int, default=2, help="number of concurrent threads, 2~8 recommended")
+    ap.add_argument("--mirror", action="store_true", help="use the CAS mirror xxx.itp.ac.cn")
     args = ap.parse_args()
 
     with open(CSV_PATH, "r", encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
     _total = len(rows)
-    log(f"共 {_total} 篇 | 线程 {args.workers} | 源 {'镜像' if args.mirror else 'arxiv.org'} | 输出 {OUT_ROOT}")
+    log(f"{_total} papers | threads {args.workers} | source {'mirror' if args.mirror else 'arxiv.org'} | output {OUT_ROOT}")
 
     mon = threading.Thread(target=monitor, daemon=True)
     mon.start()
@@ -173,19 +173,19 @@ def main():
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
             futures = [pool.submit(handle, row, args.mirror) for row in rows]
             for fu in as_completed(futures):
-                fu.result()  # 暴露意外异常
+                fu.result()  # surface unexpected exceptions
     finally:
         _stop.set()
         mon.join()
-        print(flush=True)  # 进度行后换行
+        print(flush=True)  # newline after the progress line
 
     if _failed_rows:
         with open(FAIL_PATH, "w", encoding="utf-8-sig", newline="") as f:
             w = csv.DictWriter(f, fieldnames=rows[0].keys())
             w.writeheader()
             w.writerows(_failed_rows)
-    log(f"完成：新下载 {_stats['done']}，已有跳过 {_stats['skipped']}，失败 {_stats['failed']}"
-        + (f"，失败清单 {FAIL_PATH}" if _failed_rows else ""))
+    log(f"Done: {_stats['done']} newly downloaded, {_stats['skipped']} already present, {_stats['failed']} failed"
+        + (f", failed list in {FAIL_PATH}" if _failed_rows else ""))
     with open(PROGRESS_PATH, "w", encoding="utf-8") as pf:
         json.dump({"processed": _total, "total": _total, "downloaded": _stats["done"],
                    "skipped": _stats["skipped"], "failed": _stats["failed"],

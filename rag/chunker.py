@@ -54,7 +54,7 @@ class SemanticChunker:
                 chunks.append([i])
             else:
                 chunks[-1].append(i)
-        # 直接拼接句子文本：split_sentences 内部会改写文本，原文偏移量不再可靠
+        # Join sentence texts directly: split_sentences rewrites the text, so the original offsets are no longer reliable
         return [_join(sentences[i] for i in g) for g in chunks]
 
 

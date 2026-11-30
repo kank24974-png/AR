@@ -16,5 +16,5 @@ def clean_text(text: str) -> str:
     text = _BLANK_LINES.sub("\n\n", "\n".join(lines))
     text = text.strip()
     if not text:
-        raise EmptyContentError("清洗后的文本为空，无法入库")
+        raise EmptyContentError("Text is empty after cleaning; nothing to ingest")
     return text

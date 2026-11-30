@@ -9,14 +9,14 @@ Hit = tuple[str, models.ScoredPoint]
 
 
 class VectorStore:
-    """文本块与图片向量分别存于两个集合，维度相同，检索时合并排序。"""
+    """Text chunk vectors and image vectors live in two collections with the same dimension; searches are merged and sorted."""
 
     def __init__(self, directory: str | Path, collection_name: str | None = None, dim: int | None = None):
-        """不传 collection_name 时只用于按 doc_id 删除，不会创建集合，也不需要加载嵌入模型。"""
+        """Without collection_name the store can only delete by doc_id: no collections are created and the embedding model is not needed."""
         self.collection_name = collection_name
         self.image_collection = f"{collection_name}_images" if collection_name else None
         Path(directory).mkdir(parents=True, exist_ok=True)
-        # path 参数专用于本地文件模式；location 会把 Windows 盘符 C: 解析成 URL 协议
+        # path selects local file mode; location would parse the Windows drive letter C: as a URL scheme
         self.client = QdrantClient(path=str(directory))
         if collection_name is not None:
             for name in (self.collection_name, self.image_collection):
@@ -49,7 +49,7 @@ class VectorStore:
         self._delete(self.image_collection, ids)
 
     def delete_document(self, doc_id: int) -> None:
-        """删除一篇文档的全部向量。按 payload 里的 doc_id 过滤，覆盖文本/图片集合以及所有模型版本的集合。"""
+        """Delete every vector of a document. Filters on the payload doc_id, covering the text/image collections and collections of all model versions."""
         selector = models.FilterSelector(filter=models.Filter(must=[models.FieldCondition(key="doc_id", match=models.MatchValue(value=doc_id))]))
         for collection in self.client.get_collections().collections:
             self.client.delete(collection.name, points_selector=selector)

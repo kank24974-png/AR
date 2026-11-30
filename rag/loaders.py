@@ -10,7 +10,7 @@ from bs4 import BeautifulSoup
 
 SUPPORTED_TYPES = ("json", "markdown", "txt", "html", "pdf")
 
-# 小于此边长的图片视为图标、公式片段等，不提取
+# Images smaller than this on either side are treated as icons or formula fragments and not extracted
 MIN_IMAGE_SIZE = 64
 MAX_CAPTION_CHARS = 500
 MAX_STACK_GAP = 40
@@ -40,15 +40,15 @@ def load_file(path: str | Path) -> tuple[str, str]:
 
 
 def parse_file(path: str | Path) -> tuple[str, str, list[PdfImage]]:
-    """返回 (文本, 类型, PDF 中提取的图片)；PDF 的文本已去掉图片内文字和图注。"""
+    """Return (text, file_type, images extracted from the PDF); for PDFs the text has in-image text and captions removed."""
     path = Path(path)
     file_type = _TYPE_BY_SUFFIX.get(path.suffix.lower())
     if file_type is None:
         raise UnsupportedFormatError(
-            f"暂不支持的文件格式: {path.suffix or path.name}（目前只支持 {', '.join(SUPPORTED_TYPES)}，图片暂不支持）"
+            f"Unsupported file format: {path.suffix or path.name} (supported: {', '.join(SUPPORTED_TYPES)}; standalone images are not supported)"
         )
     if not path.is_file():
-        raise FileNotFoundError(f"文件不存在: {path}")
+        raise FileNotFoundError(f"File not found: {path}")
     if file_type == "pdf":
         raw, images = load_pdf(path)
     else:
@@ -59,10 +59,10 @@ def parse_file(path: str | Path) -> tuple[str, str, list[PdfImage]]:
 def load_text(text: str, file_type: str = "txt") -> tuple[str, str]:
     if file_type not in SUPPORTED_TYPES:
         raise UnsupportedFormatError(
-            f"暂不支持的类型: {file_type}（目前只支持 {', '.join(SUPPORTED_TYPES)}，图片暂不支持）"
+            f"Unsupported type: {file_type} (supported: {', '.join(SUPPORTED_TYPES)}; standalone images are not supported)"
         )
     if file_type == "pdf":
-        raise UnsupportedFormatError("PDF 只能通过文件路径导入")
+        raise UnsupportedFormatError("PDFs can only be imported by file path")
     return _load_text_type(text, file_type), file_type
 
 
@@ -92,10 +92,12 @@ class PdfImage:
 
 
 def load_pdf(path: str | Path) -> tuple[str, list[PdfImage]]:
-    """返回 (去掉图片内文字和图注后的文本, [(图片, 图注), ...])。
+    """Return (text with in-image text and captions removed, [(image, caption), ...]).
 
-    每页先定位图片及其正下方的图注：图注是独立于正文、以 Figure/Fig./图 + 编号开头的文本行，
-    从该行起到所在文本块结束都算图注。多张位图共用一条图注时合并为一张图（渲染它们在页面上占据的区域）。
+    On each page, images are located first together with the caption directly below them: a caption is a text
+    line, separate from the body text, that starts with Figure/Fig./图 followed by a number; everything from
+    that line to the end of its text block counts as the caption. When several bitmaps share one caption they
+    are merged into a single image (rendering the page area they occupy).
     """
     pages, images, seen = [], [], set()
     with pymupdf.open(path) as doc:
@@ -116,7 +118,7 @@ def load_pdf(path: str | Path) -> tuple[str, list[PdfImage]]:
             captions = [_find_caption(lines, boxes, n) for n in range(len(boxes))]
             groups: dict[int | None, list[int]] = {}
             for n, (_, box) in enumerate(boxes):
-                # 居中的图注可能与同一行两端的子图没有横向重叠，并排（纵向重叠一半以上）的图共用图注
+                # A centered caption may not overlap two side-by-side sub-figures horizontally; images on the same row (>=50% vertical overlap) share it
                 same_row = [
                     m for m in range(len(boxes))
                     if captions[m] is not None and m != n
@@ -135,11 +137,11 @@ def load_pdf(path: str | Path) -> tuple[str, list[PdfImage]]:
                 rect = boxes[members[0]][1]
                 for m in members[1:]:
                     rect |= boxes[m][1]
-                # 合并后的子图之间夹着的 "(a) ..." 之类的标签也是图内文字
+                # Labels like "(a) ..." sandwiched between merged sub-figures are in-image text too
                 if len(members) > 1:
                     removed.update(id(l) for l in lines if rect.contains(l[0]))
                 images.append(PdfImage(_page_png(page, rect, [boxes[m][0] for m in members]), page.number + 1, caption))
-            # 整页背景图上的文字不是图内文字
+            # Text on a full-page background image is not in-image text
             foreground = [box for _, box in boxes if box.get_area() <= 0.5 * page.rect.get_area()]
             removed.update(id(l) for l in lines if any(box.contains(l[0]) for box in foreground))
             pages.append("".join(l[1] + "\n" for l in lines if id(l) not in removed))
@@ -151,13 +153,13 @@ def extract_pdf_images(path: str | Path) -> list[PdfImage]:
 
 
 def _find_caption(lines, boxes, n: int) -> int | None:
-    """返回图注起始行在 lines 中的下标；没有图注时返回 None。"""
+    """Return the index of the caption's first line in lines, or None when there is no caption."""
     box = boxes[n][1]
     best, best_gap = None, None
     for j, (rect, _, bi, li) in enumerate(lines):
         if rect.y0 < box.y1 - 5 or rect.x1 < box.x0 or rect.x0 > box.x1:
             continue
-        # 正下方紧挨着的子图共用同一条图注；中间隔着更远的图，说明那是下面那张图的图注
+        # A sub-figure stacked directly below shares the caption; if another, farther image sits in between, the caption belongs to that one
         band = pymupdf.Rect(box.x0, box.y1, box.x1, rect.y0)
         if any(o != box and o.y0 > box.y1 + MAX_STACK_GAP and o.intersects(band) for _, o in boxes):
             continue

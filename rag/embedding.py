@@ -33,7 +33,7 @@ class SentenceTransformerEmbedder:
         self.model = SentenceTransformer(model_name, device=self.device)
         self.dim = int(self.model.get_embedding_dimension())
         prompts = getattr(self.model, "prompts", {}) or {}
-        # 有的模型只为 query 注册了空提示词，此时沿用默认提示词，避免查询与文档的指令不一致
+        # Some models register an empty query prompt; keep the default prompt so query and document instructions stay consistent
         self._query_prompt = "query" if prompts.get("query") else None
         self._multimodal = self.model.supports("image")
 
@@ -45,7 +45,7 @@ class SentenceTransformerEmbedder:
 
     def embed_images(self, images: list[tuple[bytes, str | None]]) -> np.ndarray:
         if not self._multimodal:
-            return self._encode([caption or "[图片]" for _, caption in images])
+            return self._encode([caption or "[image]" for _, caption in images])
         inputs = []
         for data, caption in images:
             image = Image.open(io.BytesIO(data))

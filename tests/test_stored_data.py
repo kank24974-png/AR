@@ -1,17 +1,18 @@
-"""存量数据质量测试：只读检查 data/rag.db 与 data/qdrant 中已入库的数据。
+"""Stored-data quality test: read-only inspection of the data already ingested in data/rag.db and data/qdrant.
 
-直接运行：
-    python tests/test_stored_data.py            # 仅检查 SQLite（只读）
-    python tests/test_stored_data.py --qdrant   # 额外校验 Qdrant 向量库一致性
+Run directly:
+    python tests/test_stored_data.py            # SQLite only (read-only)
+    python tests/test_stored_data.py --qdrant   # additionally verify consistency with the Qdrant vector store
 
-保证不修改项目任何已有文件：
-- SQLite 以 URI mode=ro 只读打开；
-- Qdrant 本地模式打开时必然产生写操作（.lock / meta），因此先整体复制到
-  系统临时目录再打开副本，结束后删除副本；
-- 建议配合 PYTHONDONTWRITEBYTECODE=1 运行，避免生成 __pycache__。
+Guaranteed not to modify any existing project file:
+- SQLite is opened read-only via URI mode=ro;
+- opening Qdrant in local mode always writes (.lock / meta), so the directory is first copied as a whole to the
+  system temp directory and the copy is opened, then deleted;
+- running with PYTHONDONTWRITEBYTECODE=1 is recommended to avoid generating __pycache__.
 
-质量断言阈值参考《A Simple Guide to Retrieval Augmented Generation》第 3.2 节：
-分块应保持语义完整，过碎的块（几十字符的半句）会破坏检索与生成质量。
+Quality thresholds follow Section 3.2 of "A Simple Guide to Retrieval Augmented Generation":
+chunks should stay semantically complete; overly fragmented chunks (a few dozen characters of half a sentence)
+degrade retrieval and generation quality.
 """
 
 from __future__ import annotations
@@ -33,12 +34,12 @@ RUN_QDRANT = "--qdrant" in sys.argv
 if RUN_QDRANT:
     sys.argv.remove("--qdrant")
 
-# ---- 质量期望（可按项目阶段调整） ----------------------------------------
-MIN_MEDIAN_LEN = 100        # 块长度中位数下限（字符）
-MAX_TINY_RATIO = 0.10       # <50 字符的碎块占比上限
-MAX_NEWLINE_RATIO = 0.01    # 块内残留换行符占比上限（旧版分块器的痕迹）
-MAX_LOWER_START_RATIO = 0.20  # 英文小写字母开头的块占比上限（半句截断的信号）
-QDRANT_SAMPLE = 300         # 向量库抽样校验条数
+# ---- Quality expectations (adjust per project stage) ----------------------------------------
+MIN_MEDIAN_LEN = 100        # lower bound on the median chunk length (chars)
+MAX_TINY_RATIO = 0.10       # upper bound on the share of fragments shorter than 50 chars
+MAX_NEWLINE_RATIO = 0.01    # upper bound on the share of chunks with leftover newlines (a trace of the old chunker)
+MAX_LOWER_START_RATIO = 0.20  # upper bound on the share of chunks starting with a lowercase ASCII letter (signal of mid-sentence truncation)
+QDRANT_SAMPLE = 300         # number of vectors sampled for the vector-store check
 
 
 def _connect_ro() -> sqlite3.Connection:
@@ -57,7 +58,7 @@ class TestStoredData(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         if not DB_PATH.is_file():
-            raise unittest.SkipTest(f"数据库不存在: {DB_PATH}")
+            raise unittest.SkipTest(f"Database not found: {DB_PATH}")
         cls.conn = _connect_ro()
         cls.chunks = _fetch_chunks(cls.conn)
         cls.docs = cls.conn.execute("SELECT id, title FROM documents").fetchall()
@@ -66,7 +67,7 @@ class TestStoredData(unittest.TestCase):
     def tearDownClass(cls):
         cls.conn.close()
 
-    # ---- 1. 结构完整性 ----------------------------------------------------
+    # ---- 1. Structural integrity ----------------------------------------------------
     def test_01_structure(self):
         doc_ids = {d["id"] for d in self.docs}
         orphans = [c["id"] for c in self.chunks if c["doc_id"] not in doc_ids]
@@ -76,12 +77,12 @@ class TestStoredData(unittest.TestCase):
         ]
         empty_docs = sorted(doc_ids - {c["doc_id"] for c in self.chunks})
         models = Counter(c["embedding_model"] for c in self.chunks)
-        print(f"\n[结构] 文档 {len(doc_ids)} 篇, 分块 {len(self.chunks)} 条, 模型 {dict(models)}")
-        print(f"[结构] 孤儿块 {len(orphans)}, 重复(doc_id,chunk_index) {len(dup_keys)}, 无块文档 {empty_docs}")
-        self.assertEqual(orphans, [], "存在孤儿块（doc_id 无对应文档）")
-        self.assertEqual(dup_keys, [], "存在重复的 (doc_id, chunk_index)")
-        self.assertEqual(empty_docs, [], "存在没有任何分块的文档")
-        self.assertEqual(len(models), 1, "同一库中混用了多个嵌入模型")
+        print(f"\n[structure] documents {len(doc_ids)}, chunks {len(self.chunks)}, models {dict(models)}")
+        print(f"[structure] orphan chunks {len(orphans)}, duplicate (doc_id,chunk_index) {len(dup_keys)}, documents without chunks {empty_docs}")
+        self.assertEqual(orphans, [], "Orphan chunks exist (doc_id without a matching document)")
+        self.assertEqual(dup_keys, [], "Duplicate (doc_id, chunk_index) exist")
+        self.assertEqual(empty_docs, [], "Documents without any chunk exist")
+        self.assertEqual(len(models), 1, "Multiple embedding models are mixed in one database")
 
     def test_02_chunk_index_continuity(self):
         by_doc: dict[int, list[int]] = {}
@@ -91,10 +92,10 @@ class TestStoredData(unittest.TestCase):
             doc_id for doc_id, idx in by_doc.items()
             if sorted(idx) != list(range(len(idx)))
         ]
-        print(f"[结构] chunk_index 不连续/不从0开始的文档: {broken[:10]}{' ...' if len(broken) > 10 else ''}")
-        self.assertEqual(broken, [], "存在 chunk_index 断裂的文档（入库/删除逻辑可能不一致）")
+        print(f"[structure] documents with non-contiguous / non-zero-based chunk_index: {broken[:10]}{' ...' if len(broken) > 10 else ''}")
+        self.assertEqual(broken, [], "Documents with broken chunk_index exist (ingest/delete logic may be inconsistent)")
 
-    # ---- 2. 分块质量 ------------------------------------------------------
+    # ---- 2. Chunk quality ------------------------------------------------------
     def test_03_length_distribution(self):
         lens = [len(c["text"]) for c in self.chunks]
         buckets = Counter()
@@ -103,23 +104,23 @@ class TestStoredData(unittest.TestCase):
                     else "500-1500" if L < 1500 else ">=1500"] += 1
         median = statistics.median(lens)
         tiny_ratio = buckets["<50"] / len(lens)
-        print(f"\n[长度] min={min(lens)} median={median} mean={statistics.mean(lens):.1f} max={max(lens)}")
-        print(f"[长度] 分布: {dict(buckets)}")
-        print(f"[长度] <50字符碎块占比 {tiny_ratio:.1%}（期望 <{MAX_TINY_RATIO:.0%}）")
+        print(f"\n[length] min={min(lens)} median={median} mean={statistics.mean(lens):.1f} max={max(lens)}")
+        print(f"[length] distribution: {dict(buckets)}")
+        print(f"[length] share of fragments under 50 chars {tiny_ratio:.1%} (expected <{MAX_TINY_RATIO:.0%})")
         self.assertGreaterEqual(median, MIN_MEDIAN_LEN,
-                                f"块长度中位数 {median} < {MIN_MEDIAN_LEN}，整体过碎")
+                                f"Median chunk length {median} < {MIN_MEDIAN_LEN}: chunks are too fragmented overall")
         self.assertLess(tiny_ratio, MAX_TINY_RATIO,
-                        f"碎块占比 {tiny_ratio:.1%} 超限，语义分块阈值/句子切分需要修正")
+                        f"Fragment share {tiny_ratio:.1%} exceeds the limit; the semantic chunk threshold / sentence splitting needs fixing")
 
     def test_04_stale_newline_fragments(self):
         with_nl = [c for c in self.chunks if "\n" in c["text"]]
         ratio = len(with_nl) / len(self.chunks)
-        print(f"\n[旧索引] 块内含换行符 {len(with_nl)} 条 ({ratio:.1%})")
+        print(f"\n[old index] chunks containing newlines {len(with_nl)} ({ratio:.1%})")
         for c in with_nl[:3]:
-            print(f"  例: doc#{c['doc_id']} chunk#{c['chunk_index']} {c['text'][:60]!r}")
-        # 当前 split_sentences 会把 \n 替换为空格：块内出现 \n 说明数据由旧版代码生成
+            print(f"  e.g. doc#{c['doc_id']} chunk#{c['chunk_index']} {c['text'][:60]!r}")
+        # The current split_sentences replaces \n with spaces: a \n inside a chunk means the data was produced by the old chunker
         self.assertLess(ratio, MAX_NEWLINE_RATIO,
-                        "大量块内残留换行符：库中是旧版分块器的产物，需重建索引")
+                        "Many chunks still contain newlines: the database is a product of the old chunker and the index must be rebuilt")
 
     def test_05_mid_sentence_fragments(self):
         lower_start = sum(
@@ -128,12 +129,12 @@ class TestStoredData(unittest.TestCase):
         )
         hyphen_end = sum(1 for c in self.chunks if c["text"].rstrip().endswith("-"))
         ratio = lower_start / len(self.chunks)
-        print(f"\n[半句] 小写字母开头 {lower_start} 条 ({ratio:.1%}), 连字符截断结尾 {hyphen_end} 条")
+        print(f"\n[half sentence] lowercase starts {lower_start} ({ratio:.1%}), hyphen-truncated ends {hyphen_end}")
         self.assertLess(ratio, MAX_LOWER_START_RATIO,
-                        "大量块从半句开始：PDF 断行/连字符未在分块前正确合并")
+                        "Many chunks start mid-sentence: PDF line breaks / hyphens were not merged properly before chunking")
 
-    # ---- 3. Qdrant 一致性（副本上执行） -----------------------------------
-    @unittest.skipUnless(RUN_QDRANT, "未指定 --qdrant")
+    # ---- 3. Qdrant consistency (run on a copy) -----------------------------------
+    @unittest.skipUnless(RUN_QDRANT, "--qdrant not given")
     def test_06_qdrant_consistency(self):
         from qdrant_client import QdrantClient
 
@@ -145,11 +146,11 @@ class TestStoredData(unittest.TestCase):
             try:
                 names = [c.name for c in client.get_collections().collections]
                 print(f"\n[Qdrant] collections: {names}")
-                self.assertEqual(len(names), 1, "应只有一个 collection")
+                self.assertEqual(len(names), 1, "There should be exactly one collection")
                 name = names[0]
                 vec_count = client.count(name, exact=True).count
-                print(f"[Qdrant] 向量 {vec_count} 条 vs SQLite 分块 {len(self.chunks)} 条")
-                self.assertEqual(vec_count, len(self.chunks), "向量数与 SQLite 分块数不一致")
+                print(f"[Qdrant] vectors {vec_count} vs SQLite chunks {len(self.chunks)}")
+                self.assertEqual(vec_count, len(self.chunks), "Vector count does not match the SQLite chunk count")
 
                 import random
                 random.seed(42)
@@ -166,11 +167,11 @@ class TestStoredData(unittest.TestCase):
                         text_mismatch.append(c["id"])
                     if p.payload.get("doc_id") != c["doc_id"]:
                         doc_mismatch.append(c["id"])
-                print(f"[Qdrant] 抽样 {len(sample)}: 缺失 {len(missing)}, "
-                      f"文本不一致 {len(text_mismatch)}, doc_id 不一致 {len(doc_mismatch)}")
-                self.assertEqual(missing, [], "SQLite 中的块在向量库缺失")
-                self.assertEqual(text_mismatch, [], "两侧文本不一致（重建索引未同步）")
-                self.assertEqual(doc_mismatch, [], "两侧 doc_id 不一致")
+                print(f"[Qdrant] sample {len(sample)}: missing {len(missing)}, "
+                      f"text mismatch {len(text_mismatch)}, doc_id mismatch {len(doc_mismatch)}")
+                self.assertEqual(missing, [], "Chunks in SQLite are missing from the vector store")
+                self.assertEqual(text_mismatch, [], "Text differs between the two sides (index rebuild out of sync)")
+                self.assertEqual(doc_mismatch, [], "doc_id differs between the two sides")
             finally:
                 client.close()
         finally:
@@ -178,5 +179,5 @@ class TestStoredData(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    print(f"数据库: {DB_PATH}")
+    print(f"Database: {DB_PATH}")
     unittest.main(verbosity=2)

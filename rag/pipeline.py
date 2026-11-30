@@ -26,7 +26,7 @@ class IngestResult:
 
 
 def expand_paths(paths: Sequence[str | Path]) -> list[Path]:
-    """文件夹替换为其中（递归）所有支持格式的文件，其余原样返回。"""
+    """Replace directories with all (recursively) supported files inside them; everything else is returned as is."""
     files = []
     for p in paths:
         path = Path(p)
@@ -83,13 +83,14 @@ class RAGPipeline:
         return self._ingest(raw, file_type, source=str(path), title=Path(path).stem, images=images)
 
     def add_files(self, paths: Sequence[str | Path]) -> list[IngestResult]:
-        """批量入库：解析、分块、提取图片，文本块与图片分别嵌入后写入 SQLite 和 Qdrant。
+        """Batch ingest: parse, chunk and extract images, embed text chunks and images, write to SQLite and Qdrant.
 
-        paths 中可以是文件，也可以是文件夹（递归取其中所有支持格式的文件）。返回值与展开后的文件一一对应。
+        paths may contain files or directories (recursively expanded to all supported files inside).
+        The return value corresponds one-to-one with the expanded files.
         """
         return [self.ingest_file(path) for path in expand_paths(paths)]
 
-    def ingest_text(self, text: str, file_type: str = "txt", title: str = "用户输入") -> IngestResult:
+    def ingest_text(self, text: str, file_type: str = "txt", title: str = "user input") -> IngestResult:
         raw, file_type = load_text(text, file_type)
         return self._ingest(raw, file_type, source="<text>", title=title)
 
@@ -103,7 +104,7 @@ class RAGPipeline:
         existing = self.store.find_document_by_hash(content_hash)
         if existing is not None:
             doc_id = int(existing["id"])
-            # 旧版本库中没有图片时 image_models 为空集，同样视为已用当前模型处理过
+            # image_models is an empty set for databases created before images existed; treat that as processed by the current model too
             if self.store.chunk_models(doc_id) == {model} and self.store.image_models(doc_id) <= {model}:
                 return IngestResult(doc_id, len(self.store.list_chunk_ids(doc_id)), len(self.store.list_image_ids(doc_id)))
 
@@ -126,7 +127,7 @@ class RAGPipeline:
         self.vector_store.upsert_images(
             image_ids,
             image_vectors,
-            [{"doc_id": doc_id, "page": img.page, "text": img.caption or "[图片]"} for img in images],
+            [{"doc_id": doc_id, "page": img.page, "text": img.caption or "[image]"} for img in images],
         )
         return IngestResult(doc_id, len(chunks), len(images))
 
@@ -137,27 +138,27 @@ class RAGPipeline:
         return self.store.list_documents()
 
     def delete_document(self, doc_id: int) -> bool:
-        """删除一篇文档及其全部分块和图片（SQLite 与 Qdrant）。返回是否找到了该文档。"""
+        """Delete a document with all its chunks and images (SQLite and Qdrant). Returns whether the document was found."""
         if self.store.get_document(doc_id) is None:
             return False
         if self._vector_store is not None:
             self._vector_store.delete_document(doc_id)
         else:
-            # 向量库还没打开时不走 vector_store 属性，避免为了取集合名而加载嵌入模型
+            # Skip the vector_store property when the vector store is not open yet, to avoid loading the embedding model just for the collection name
             with closing(VectorStore(self.settings.qdrant_dir)) as store:
                 store.delete_document(doc_id)
         self.store.delete_document(doc_id)
         return True
 
     def delete_file(self, path: str | Path) -> list[int]:
-        """删除某个文件入库产生的文档（同一内容可能对应多条记录），返回被删除的文档 ID。"""
+        """Delete the documents created by ingesting a file (one content may map to several records). Returns the deleted document IDs."""
         doc_ids = [int(row["id"]) for row in self.store.find_documents_by_source(str(path))]
         for doc_id in doc_ids:
             self.delete_document(doc_id)
         return doc_ids
 
     def delete_files(self, paths: Sequence[str | Path]) -> list[int]:
-        """批量删除：每个路径对应的文档、分块、图片（含 PNG 数据）以及 Qdrant 中全部向量。返回被删除的文档 ID。"""
+        """Batch delete: for each path, its documents, chunks, images (including PNG data) and all Qdrant vectors. Returns the deleted document IDs."""
         return [doc_id for path in paths for doc_id in self.delete_file(path)]
 
     def close(self) -> None:
@@ -165,14 +166,21 @@ class RAGPipeline:
             self._vector_store.close()
         self.store.close()
 
+    def search(self, question: str, top_k: int | None = None) -> list[RetrievalResult]:
+        """Stage 1: vector search (text + images), keep the top_k by similarity, not reranked."""
+        s = self.settings
+        retriever = Retriever(self.vector_store, self.embedder, top_k or s.top_k, s.retrieval_threshold)
+        return retriever.search(question)
+
     def query(
         self, questions: Sequence[str], top_k: int | None = None, top_n: int | None = None
     ) -> list[list[RetrievalResult]]:
-        """两阶段检索，对每个问题返回结果列表（与输入顺序一一对应）。
+        """Two-stage retrieval; returns one result list per question (same order as the input).
 
-        第一阶段：向量检索（文本 + 图片）按相似度保留前 top_k 条，低于 retrieval_threshold 的丢弃；
-        第二阶段：其中的文本进入重排，保留前 top_n 条；图片不重排，按相似度直接排在重排后的文本后面。
-        图片结果带 caption（图注）和 image（PNG 字节），文本结果带 text 和来源。
+        Stage 1: vector search (text + images) keeps the top_k by similarity; anything below retrieval_threshold is dropped.
+        Stage 2: the text results are reranked and the top_n are kept; images are not reranked and follow the
+        reranked text in similarity order.
+        Image results carry caption and image (PNG bytes); text results carry text and source.
         """
         s = self.settings
         retriever = Retriever(self.vector_store, self.embedder, top_k or s.top_k, s.retrieval_threshold)
@@ -191,7 +199,7 @@ class RAGPipeline:
         return output
 
     def _rerank(self, question: str, results: list[RetrievalResult], top_n: int) -> list[RetrievalResult]:
-        """调用 Reranker.rerank(query, passages, top_n)：只传文本，返回按重排分数降序的前 top_n 条结果。"""
+        """Call Reranker.rerank(query, passages, top_n): text only, returns the top_n results sorted by rerank score descending."""
         if not results:
             return []
         passages = np.array([r.text for r in results], dtype=object)

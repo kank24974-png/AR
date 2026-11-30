@@ -5,6 +5,7 @@ logs
 test
 *.csv
 *.txt
+!requirements.txt
 prompt.md
 */__pycache__
 __pycache__

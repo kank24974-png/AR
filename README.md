@@ -1,6 +1,6 @@
-# Augmented Retrieval（AR ~~RAG~~）
+# Augmented Retrieval (AR ~~RAG~~)
 
-一个本地运行的多模态文档检索框架：解析文档（ PDF / Markdown / TXT / JSON / HTML ）、语义分块并连同图片一起向量化存入 SQLite 与 Qdrant，余弦相似初步检索后进一步重排，实现更精确的检索
+A locally run multimodal document retrieval framework: parse documents (PDF / Markdown / TXT / JSON / HTML), semantically chunk them and vectorize the chunks together with their images into SQLite and Qdrant, then refine the initial cosine-similarity retrieval with a reranker for more precise results.
 
 ## Install
 ```bash
@@ -12,75 +12,76 @@ pip install -r requirements.txt
 ## Take a glance
 
 ```bash
-myenv/Scripts/python tests/test_pipeline.py     # 下载10个pdf并使用本地问题例子进行测试
+myenv/Scripts/python tests/test_pipeline.py     # ingest dataset/cs.AI/2509.23796v1.pdf (downloaded from arXiv if missing) and run one query
 ```
 
 ## Getting start
 
-### 作为库调用
+### As a library
 
 ```python
 from rag import RAGPipeline, Settings
 
-p = RAGPipeline(Settings())                 # 默认数据目录 ./data，可传 Settings(data_dir=...)
+p = RAGPipeline(Settings())                 # default data directory ./data; pass Settings(data_dir=...) to change it
 
-# 1. 添加：文件或文件夹（递归）。解析 → 分块 → 提取图片 → 嵌入 → 写入 SQLite 和 Qdrant
+# 1. Add: files or directories (recursive). Parse -> chunk -> extract images -> embed -> write to SQLite and Qdrant
 p.add_files(["dataset/cs.AI/2509.23796v1.pdf", "docs/"])
 
-# 2. 检索：top_k 为第一阶段保留条数（文本 + 图片），top_n 为重排后保留的文本条数
-results = p.query(["黑洞的事件视界是什么？", "How do agents generate a level?"], top_k=10, top_n=3)
-for hits in results:                       # 与问题顺序一一对应
+# 2. Retrieve: top_k is the number of results kept by stage 1 (text + images), top_n the number of text results kept after reranking
+results = p.query(["What is the event horizon of a black hole?", "How do agents generate a level?"], top_k=10, top_n=3)
+for hits in results:                       # one list per question, same order as the input
     for h in hits:
         if h.kind == "image":
-            h.caption, h.image             # 图注、PNG 字节
+            h.caption, h.image             # caption, PNG bytes
         else:
-            h.text, h.rerank_score          # 文本、重排分数
+            h.text, h.rerank_score          # text, rerank score
 
-# 3. 删除：删 SQLite 中的文档 / 分块 / 图片，以及 Qdrant 中全部对应向量
+# 3. Delete: remove documents / chunks / images from SQLite and all corresponding vectors from Qdrant
 p.delete_files(["dataset/cs.AI/2509.23796v1.pdf"])
-p.list_documents()                          # 查看库中文档（ID、来源、分块数、图片数）
-p.delete_document(doc_id)                   # 也可按文档 ID 删
+p.list_documents()                          # documents in the database (ID, source, chunks, images)
+p.delete_document(doc_id)                   # or delete by document ID
 p.close()
 ```
 
-### 命令行
+### Command line
 
 ```bash
-myenv/Scripts/python -m rag ingest dataset/cs.AI/xxx.pdf    # 也可以传文件夹
-myenv/Scripts/python -m rag list                              # 列出文档
-myenv/Scripts/python -m rag query "问题" --top-k 10 --top-n 3 # 图片保存到 数据目录/images/
-myenv/Scripts/python -m rag delete dataset/cs.AI/xxx.pdf      # 或 --doc-id 3 5
+myenv/Scripts/python -m rag ingest dataset/cs.AI/xxx.pdf    # directories work too
+myenv/Scripts/python -m rag list                              # list documents
+myenv/Scripts/python -m rag query "question" --top-k 10 --top-n 3  # writes output.txt, log/retrieval.txt (before rerank), log/rerank.txt (after rerank); images go to log/images/
+myenv/Scripts/python -m rag delete dataset/cs.AI/xxx.pdf      # or --doc-id 3 5
 ```
 
-全局选项 `--data-dir 路径` 指定数据目录（含 `rag.db` 与 `qdrant/`）。
+The global option `--data-dir PATH` selects the data directory (holds `rag.db` and `qdrant/`).
 
-## 配置（`rag/config.py` 的 `Settings`）
+## Configuration (`Settings` in `rag/config.py`)
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Description |
 |---|---|---|
-| `embedding_model` | `Qwen/Qwen3-VL-Embedding-2B` | 嵌入模型，换模型后集合名随之变化，旧数据需重新入库 |
-| `data_dir` | `./data` | SQLite 与 Qdrant 的存储目录 |
-| `chunk_threshold` | `0.4` | 相邻句相似度低于此值切分 |
-| `top_k` / `top_n` | `5` / `5` | 第一阶段保留条数 / 重排后文本条数 |
-| `retrieval_threshold` | `0.4` | 余弦相似度阈值（按旧模型校准，Qwen3-VL 下建议 0.5 左右） |
-| `rerank_model` / `rerank_model_path` | bge-reranker-v2-m3 | 重排模型仓库与本地路径 |
+| `embedding_model` | `Qwen/Qwen3-VL-Embedding-2B` | Embedding model; the collection name changes with it, so existing data must be re-ingested |
+| `data_dir` | `./data` | Storage directory for SQLite and Qdrant |
+| `chunk_threshold` | `0.4` | Split when adjacent sentences are less similar than this |
+| `top_k` / `top_n` | `5` / `5` | Results kept by stage 1 / text results kept after reranking |
+| `retrieval_threshold` | `0.4` | Cosine similarity threshold (calibrated on the old model; around 0.5 is recommended for Qwen3-VL) |
+| `rerank_model` / `rerank_model_path` | bge-reranker-v2-m3 | Rerank model repository and local path |
 
-环境变量 `RAG_EMBEDDING_MODEL`、`RAG_EMBEDDING_DEVICE`、`RAG_DATA_DIR` 可覆盖对应项。
+The environment variables `RAG_EMBEDDING_MODEL`, `RAG_EMBEDDING_DEVICE` and `RAG_DATA_DIR` override the corresponding fields.
 
 ## Default model
 
-| 用途 | 模型 | 说明 |
+| Purpose | Model | Notes |
 |---|---|---|
-| 嵌入 | `Qwen/Qwen3-VL-Embedding-2B` | 2048 维，文本与图片共用一个向量空间 |
-| 重排 | `BAAI/bge-reranker-v2-m3` | 本地路径 `model/bge-reranker-v2-m3`，不存在时自动下载 |
+| Embedding | `Qwen/Qwen3-VL-Embedding-2B` | 2048 dimensions; text and images share one vector space |
+| Rerank | `BAAI/bge-reranker-v2-m3` | Local path `model/bge-reranker-v2-m3`, downloaded automatically when missing |
 
 ## Output format
 
-| 文件 | 内容 |
+| File | Content |
 |---|---|
-| `log/chunks.txt` | 语义分片结果：每篇文档的全部分块 |
-| `log/retrieval.txt` | 检索结果（重排前，第一阶段向量检索，文本 + 图片） |
-| `log/rerank.txt` | 重排后的最终结果 |
-| `log/images/` | 检索到的图片（PNG） |
-| `output.txt` | 每个问题、检索到的内容、正确内容（回答 + 出处 quote），末尾为 quote 命中数 |
+| `log/chunks.txt` | Semantic chunking result: every chunk of the document (test script only) |
+| `log/retrieval.txt` | Results before reranking (stage-1 vector search, text + images) |
+| `log/rerank.txt` | Final results after reranking |
+| `log/images/` | Retrieved images (PNG) |
+| `output.txt` | The question and the retrieved content (similarity + rerank score + full text) |
 
+Every run of `rag query` or `tests/test_pipeline.py` overwrites the files above.

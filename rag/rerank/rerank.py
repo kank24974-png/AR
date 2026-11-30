@@ -1,6 +1,6 @@
-"""重排模块：用 BAAI/bge-reranker-v2-m3 对检索结果重排，并在 microsoft/ms_marco 上评估。
+"""Rerank module: rerank retrieval results with BAAI/bge-reranker-v2-m3 and evaluate on microsoft/ms_marco.
 
-评估：python -m rag.rerank.rerank
+Evaluation: python -m rag.rerank.rerank
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ EVAL_SAMPLES = 1000
 is_eval=False
 
 def rerank(retrieved, query):
-    """按重排分数从高到低返回检索结果。元素可以是 RetrievalResult 或纯文本。"""
+    """Return the retrieval results sorted by rerank score descending. Elements may be RetrievalResult or plain text."""
     items = list(retrieved)
     if not items:
         return []
@@ -77,7 +77,7 @@ class Reranker:
             return self.model.predict([query,passage] for passage in passages)
 
     def __call__(self, samples: list[dict]) -> list[int]:
-        """每个样本 {query, passages}，返回其中重排分数最高的段落下标。"""
+        """Each sample is {query, passages}; returns the index of the passage with the highest rerank score."""
         pairs, lengths = [], []
         for sample in samples:
             lengths.append(len(sample["passages"]))
@@ -133,11 +133,11 @@ def get_data():
     return dataset
     
 def extract(data):
-    # input：get_data()返回结果
-    # output：(list[dict{query,[passages]}], list[list]),
-    # 对于第一个输出，外层list每个元素表示一个样本，内层dict的第一个元素是query值（str）
-    # ，第二个元素是所有候选文本的列表，不包含is_selected内容；
-    # 对于第二个输出每个元素是is_selected列表。
+    # input: the return value of get_data()
+    # output: (list[dict{query,[passages]}], list[list])
+    # For the first output, each element of the outer list is one sample; in the inner dict the first element is
+    # the query (str) and the second is the list of all candidate texts, without the is_selected values.
+    # For the second output, each element is an is_selected list.
     inputs, labels = [], []
     for sample in data:
         passages = sample["passages"]
